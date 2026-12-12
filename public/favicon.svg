@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#2f6b3a"/>
+  <!-- horns -->
+  <path d="M190 170 C150 120 140 80 170 60 C175 100 200 130 222 158 Z" fill="#e9dcc3"/>
+  <path d="M322 170 C362 120 372 80 342 60 C337 100 312 130 290 158 Z" fill="#e9dcc3"/>
+  <!-- ears -->
+  <ellipse cx="140" cy="215" rx="58" ry="24" transform="rotate(-20 140 215)" fill="#f5f0e6"/>
+  <ellipse cx="372" cy="215" rx="58" ry="24" transform="rotate(20 372 215)" fill="#f5f0e6"/>
+  <!-- head -->
+  <path d="M256 140 C320 140 345 190 340 250 C335 320 300 390 256 400 C212 390 177 320 172 250 C167 190 192 140 256 140 Z" fill="#f5f0e6"/>
+  <!-- eyes -->
+  <circle cx="218" cy="235" r="14" fill="#2b2b2b"/>
+  <circle cx="294" cy="235" r="14" fill="#2b2b2b"/>
+  <!-- nose -->
+  <ellipse cx="256" cy="345" rx="34" ry="22" fill="#d9a9a0"/>
+  <!-- beard -->
+  <path d="M236 395 L256 455 L276 395 Z" fill="#e9dcc3"/>
+</svg>

@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Firmware secrets (Wi-Fi password etc.)
+firmware/**/secrets.h

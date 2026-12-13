@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "goats": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.uid === 'PASTE_RECEIVER_UID_HERE'",
+      "$goatId": {
+        ".validate": "$goatId.matches(/^[0-9]+$/)"
+      }
+    }
+  }
+}

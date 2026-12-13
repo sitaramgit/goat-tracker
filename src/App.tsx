@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth'
 import { limitToLast, onValue, query, ref } from 'firebase/database'
 import { auth, db, type GoatLocation, type GoatStatus, type HistoryPoint } from './firebase.ts'
+import GoatMap, { type MapGoat } from './GoatMap.tsx'
 import Login from './Login.tsx'
 import PwaPrompt from './PwaPrompt.tsx'
 import './App.css'
 
 const NAMES_KEY = 'goat-tracker:names'
 const OFFLINE_AFTER_MS = 2 * 60 * 1000 // no packet for 2 minutes = offline
-const HISTORY_POINTS = 10
+const TRAIL_POINTS = 100 // positions drawn as a trail on the map
+const HISTORY_LIST = 10 // positions listed under the card
 
 function loadNames(): Record<string, string> {
   try {
@@ -44,32 +46,59 @@ function timeAgo(ms: number, now: number): string {
   return new Date(ms).toLocaleString()
 }
 
-const mapsUrl = (lat: number, lon: number) => `https://www.google.com/maps?q=${lat},${lon}`
+interface GoatData {
+  status: GoatStatus | null
+  location: GoatLocation | null
+  history: HistoryPoint[] // oldest first; only loaded while History is open
+}
 
-function GoatCard({ id, name, onRename, now }: { id: string; name: string; onRename: () => void; now: number }) {
-  const [status, setStatus] = useState<GoatStatus | null>(null)
-  const [location, setLocation] = useState<GoatLocation | null>(null)
-  const [history, setHistory] = useState<HistoryPoint[]>([])
-  const [showHistory, setShowHistory] = useState(false)
+const EMPTY: GoatData = { status: null, location: null, history: [] }
+
+function GoatCard({
+  id,
+  name,
+  data,
+  update,
+  now,
+  showHistory,
+  onToggleHistory,
+  onShowOnMap,
+  onRename,
+}: {
+  id: string
+  name: string
+  data: GoatData
+  update: (id: string, patch: Partial<GoatData>) => void
+  now: number
+  showHistory: boolean
+  onToggleHistory: () => void
+  onShowOnMap: () => void
+  onRename: () => void
+}) {
+  const { status, location, history } = data
 
   useEffect(() => {
-    const offStatus = onValue(ref(db, `goats/${id}/status`), (s) => setStatus(s.val()))
-    const offLocation = onValue(ref(db, `goats/${id}/location`), (s) => setLocation(s.val()))
+    const offStatus = onValue(ref(db, `goats/${id}/status`), (s) => update(id, { status: s.val() }))
+    const offLocation = onValue(ref(db, `goats/${id}/location`), (s) => update(id, { location: s.val() }))
     return () => {
       offStatus()
       offLocation()
     }
-  }, [id])
+  }, [id, update])
 
   useEffect(() => {
     if (!showHistory) return
-    return onValue(query(ref(db, `goats/${id}/history`), limitToLast(HISTORY_POINTS)), (s) => {
-      const points = Object.values((s.val() ?? {}) as Record<string, HistoryPoint>)
-      setHistory(points.reverse()) // newest first
+    const off = onValue(query(ref(db, `goats/${id}/history`), limitToLast(TRAIL_POINTS)), (s) => {
+      update(id, { history: Object.values((s.val() ?? {}) as Record<string, HistoryPoint>) })
     })
-  }, [id, showHistory])
+    return () => {
+      off()
+      update(id, { history: [] })
+    }
+  }, [id, showHistory, update])
 
   const online = status != null && now - status.lastSeen < OFFLINE_AFTER_MS
+  const recent = history.slice(-HISTORY_LIST).reverse() // newest first
 
   return (
     <li className="goat-card">
@@ -98,17 +127,15 @@ function GoatCard({ id, name, onRename, now }: { id: string; name: string; onRen
               {location.speed.toFixed(1)} km/h · alt {Math.round(location.alt)} m · updated {timeAgo(location.updatedAt, now)}
             </small>
           </div>
-          <a className="button" href={mapsUrl(location.lat, location.lon)} target="_blank" rel="noreferrer">
-            Map
-          </a>
+          <button onClick={onShowOnMap}>Show on map</button>
         </div>
       ) : (
         <p className="meta">No GPS position received yet.</p>
       )}
 
       <div className="card-actions">
-        <button className="secondary" onClick={() => setShowHistory((v) => !v)}>
-          {showHistory ? 'Hide history' : 'History'}
+        <button className="secondary" onClick={onToggleHistory}>
+          {showHistory ? 'Hide trail' : 'Trail'}
         </button>
         <button className="secondary" onClick={onRename}>
           Rename
@@ -117,13 +144,11 @@ function GoatCard({ id, name, onRename, now }: { id: string; name: string; onRen
 
       {showHistory && (
         <ol className="history">
-          {history.length === 0 && <li>No history yet.</li>}
-          {history.map((p) => (
+          {recent.length === 0 && <li>No history yet.</li>}
+          {recent.map((p) => (
             <li key={p.gpsTime}>
-              <a href={mapsUrl(p.lat, p.lon)} target="_blank" rel="noreferrer">
-                {new Date(p.gpsTime).toLocaleTimeString()}
-              </a>{' '}
-              · {p.lat.toFixed(5)}, {p.lon.toFixed(5)} · {p.speed.toFixed(1)} km/h
+              {new Date(p.gpsTime).toLocaleTimeString()} · {p.lat.toFixed(5)}, {p.lon.toFixed(5)} ·{' '}
+              {p.speed.toFixed(1)} km/h
             </li>
           ))}
         </ol>
@@ -135,9 +160,17 @@ function GoatCard({ id, name, onRename, now }: { id: string; name: string; onRen
 function Dashboard({ user }: { user: User }) {
   const [ids, setIds] = useState<string[]>([])
   const [names, setNames] = useState<Record<string, string>>(loadNames)
+  const [data, setData] = useState<Record<string, GoatData>>({})
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [trailIds, setTrailIds] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const mapRef = useRef<HTMLDivElement>(null)
   const now = useNow(10_000)
+
+  const update = useCallback((id: string, patch: Partial<GoatData>) => {
+    setData((d) => ({ ...d, [id]: { ...(d[id] ?? EMPTY), ...patch } }))
+  }, [])
 
   const refresh = useCallback(() => {
     fetchGoatIds(user)
@@ -159,11 +192,33 @@ function Dashboard({ user }: { user: User }) {
     localStorage.setItem(NAMES_KEY, JSON.stringify(names))
   }, [names])
 
+  const nameOf = (id: string) => names[id] || `Goat ${id}`
+
   const rename = (id: string) => {
     const next = window.prompt(`Name for goat ${id}`, names[id] ?? '')
     if (next === null) return
     setNames((n) => ({ ...n, [id]: next.trim() }))
   }
+
+  const toggleTrail = (id: string) =>
+    setTrailIds((s) => {
+      const next = new Set(s)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const showOnMap = (id: string) => {
+    setSelectedId(id)
+    mapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  const mapGoats: MapGoat[] = ids.flatMap((id) => {
+    const d = data[id]
+    if (!d?.location) return []
+    const online = d.status != null && now - d.status.lastSeen < OFFLINE_AFTER_MS
+    return [{ id, name: nameOf(id), online, location: d.location, trail: d.history }]
+  })
 
   return (
     <>
@@ -181,9 +236,24 @@ function Dashboard({ user }: { user: User }) {
         <p className="meta">No goats yet. Data appears here once the ESP32 sends its first packet.</p>
       )}
 
+      <div ref={mapRef} className="map-wrap">
+        <GoatMap goats={mapGoats} selectedId={selectedId} onSelect={setSelectedId} now={now} />
+      </div>
+
       <ul className="goat-list">
         {ids.map((id) => (
-          <GoatCard key={id} id={id} name={names[id] || `Goat ${id}`} onRename={() => rename(id)} now={now} />
+          <GoatCard
+            key={id}
+            id={id}
+            name={nameOf(id)}
+            data={data[id] ?? EMPTY}
+            update={update}
+            now={now}
+            showHistory={trailIds.has(id)}
+            onToggleHistory={() => toggleTrail(id)}
+            onShowOnMap={() => showOnMap(id)}
+            onRename={() => rename(id)}
+          />
         ))}
       </ul>
     </>

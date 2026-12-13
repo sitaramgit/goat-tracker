@@ -166,3 +166,49 @@ a.button {
 .toast span {
   flex: 1;
 }
+
+.map-wrap {
+  margin-bottom: 0.75rem;
+  scroll-margin-top: 0.5rem;
+}
+
+.goat-map {
+  height: 55vh;
+  min-height: 300px;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.goat-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 2px 8px 2px 2px;
+  border-radius: 999px;
+  background: white;
+  border: 2px solid var(--muted);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  white-space: nowrap;
+  font: 600 12px system-ui, sans-serif;
+  color: var(--text);
+}
+
+.goat-pin.online {
+  border-color: #2fa84f;
+}
+
+.goat-pin.selected {
+  border-color: #ffd23f;
+  transform: scale(1.15);
+  transform-origin: 14px 50%;
+}
+
+.goat-pin-dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--cream);
+  font-size: 15px;
+}

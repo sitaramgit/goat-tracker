@@ -75,6 +75,12 @@ static const uint32_t WIFI_CONNECT_TO_MS = 20000UL;
 static const uint32_t STATUS_LOG_MS = 10000UL;
 static const int BUF_LEN = 30;
 
+// ---------------- Types ----------------
+// Defined before any function: the Arduino IDE inserts function prototypes
+// above the first function, and they must already know these types.
+struct __attribute__((packed)) Rec { uint32_t epoch; float tds; uint8_t st; };   // queued reading; st: 0 ok, 1 dry
+struct Early { uint32_t ms; float tds; uint8_t st; };                            // reading taken before the clock was set
+
 // ---------------- State ----------------
 enum LedMode : uint8_t { LED_OFF, LED_SLOW, LED_FAST, LED_ON, LED_SETUP };
 static volatile LedMode ledMode = LED_SLOW;
@@ -383,14 +389,12 @@ static void setCloudResult(int code) {
 // =====================================================================
 //  Offline queue: readings wait in flash until Firebase confirms them
 // =====================================================================
-struct __attribute__((packed)) Rec { uint32_t epoch; float tds; uint8_t st; };   // st: 0 ok, 1 dry
 static const char *QUEUE_FILE = "/queue.bin";
 static const char *QUEUE_TMP = "/queue.tmp";
 static bool fsOk = false;
 
 // Readings taken before the clock is set (no internet since boot) get their
 // time stamp as soon as NTP answers. Kept in RAM: up to 24 h of readings.
-struct Early { uint32_t ms; float tds; uint8_t st; };
 static const int EARLY_MAX = 288;
 static Early early[EARLY_MAX];
 static int earlyN = 0;

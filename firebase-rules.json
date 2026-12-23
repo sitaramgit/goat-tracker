@@ -6,6 +6,20 @@
       "$goatId": {
         ".validate": "$goatId.matches(/^[0-9]+$/)"
       }
+    },
+    "water_monitoring": {
+      ".read": "auth != null",
+      "latest": {
+        "$deviceId": {
+          ".write": "auth != null && auth.token.email === $deviceId + '@tdsmonitor.local'",
+          ".validate": "newData.hasChildren(['tds', 'status', 'last_updated'])"
+        }
+      },
+      "history": {
+        "$deviceId": {
+          ".write": "auth != null && auth.token.email === $deviceId + '@tdsmonitor.local'"
+        }
+      }
     }
   }
 }

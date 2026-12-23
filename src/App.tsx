@@ -5,6 +5,7 @@ import { auth, db, type GoatLocation, type GoatStatus, type HistoryPoint } from 
 import GoatMap, { type MapGoat } from './GoatMap.tsx'
 import Login from './Login.tsx'
 import PwaPrompt from './PwaPrompt.tsx'
+import WaterPage from './WaterPage.tsx'
 import './App.css'
 
 const NAMES_KEY = 'goat-tracker:names'
@@ -260,17 +261,26 @@ function Dashboard({ user }: { user: User }) {
   )
 }
 
+type Page = 'goats' | 'water'
+const pageFromHash = (): Page => (window.location.hash === '#/water' ? 'water' : 'goats')
+
 export default function App() {
   // undefined = still checking for a saved login, null = signed out
   const [user, setUser] = useState<User | null | undefined>(undefined)
+  const [page, setPage] = useState<Page>(pageFromHash)
 
   useEffect(() => onAuthStateChanged(auth, setUser), [])
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   return (
     <>
       <header className="app-header">
         <img src={`${import.meta.env.BASE_URL}pwa-64x64.png`} alt="" width={40} height={40} />
-        <h1>Goat Tracker</h1>
+        <h1>{page === 'water' ? 'Water Monitor' : 'Goat Tracker'}</h1>
         {user && (
           <button className="sign-out" onClick={() => signOut(auth)}>
             Sign out
@@ -278,10 +288,21 @@ export default function App() {
         )}
       </header>
 
+      {user && (
+        <nav className="tabs">
+          <a href="#/" className={page === 'goats' ? 'active' : ''}>
+            Goats
+          </a>
+          <a href="#/water" className={page === 'water' ? 'active' : ''}>
+            Water (TDS)
+          </a>
+        </nav>
+      )}
+
       <main>
         {user === undefined && <p className="meta">Loading…</p>}
         {user === null && <Login />}
-        {user && <Dashboard user={user} />}
+        {user && (page === 'water' ? <WaterPage /> : <Dashboard user={user} />)}
       </main>
 
       <PwaPrompt />

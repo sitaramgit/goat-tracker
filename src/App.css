@@ -212,3 +212,124 @@ a.button {
   background: var(--cream);
   font-size: 15px;
 }
+
+/* ---------- Page tabs ---------- */
+.tabs {
+  display: flex;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.5rem 1rem 0;
+  background: var(--green);
+}
+
+.tabs a {
+  padding: 0.5rem 1rem;
+  border-radius: 8px 8px 0 0;
+  color: rgb(255 255 255 / 0.85);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.tabs a.active {
+  background: var(--cream);
+  color: var(--green-dark);
+}
+
+/* ---------- Water monitor ---------- */
+.tds-reading {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin: 0.5rem 0 0.25rem;
+}
+
+.tds-value {
+  font-size: 2.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.tds-value small {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.tds-note {
+  margin: 0.5rem 0 0.25rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Status colours always come with a text label */
+.level {
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.level-good { background: #dcefdc; color: #1e5a2b; }
+.level-warning { background: #fdf0c4; color: #6b4e00; }
+.level-serious { background: #fde0c8; color: #8a3b00; }
+.level-critical { background: #fbe3e1; color: #8a1f17; }
+
+.water-history {
+  margin-top: 0.75rem;
+}
+
+.history-bar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.chart {
+  position: relative;
+  touch-action: pan-y;
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.chart .grid { stroke: #e7e1d3; stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .line { fill: none; stroke: var(--green); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--green); stroke: white; stroke-width: 2; }
+.chart .crosshair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+
+.chart-tip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: grid;
+  padding: 0.3rem 0.5rem;
+  background: white;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.chart-tip span { color: var(--muted); }
+
+.water-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.water-table th,
+.water-table td {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid #eee6d6;
+  text-align: left;
+}
+
+.water-table-wrap { max-height: 300px; overflow: auto; }

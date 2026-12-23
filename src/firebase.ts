@@ -55,3 +55,23 @@ export interface GoatRecord {
   location?: GoatLocation
   history?: Record<string, HistoryPoint>
 }
+
+// Shape of /water_monitoring/latest/<deviceId>, as written by the TDS monitor.
+export interface WaterReading {
+  tds: number // ppm; -1 = no valid reading
+  raw_mv: number
+  temp_c: number
+  temp_source: string
+  status: 'ok' | 'dry' | 'sensor_fault'
+  wifi_status: boolean
+  rssi: number
+  fw: string
+  uptime_s: number
+  last_updated: number // server timestamp, ms
+}
+
+// /water_monitoring/history/<deviceId>/<YYYY-MM-DD>/<HHMM>
+export interface WaterHistoryPoint {
+  tds: number
+  t: number // server timestamp, ms
+}

@@ -7,10 +7,12 @@
 
 // ---------------- Per device (change for each house) ----------------
 #define DEVICE_ID        "house_001"                     // house_001 ... house_005
-#define DEVICE_EMAIL     "house_001@tdsmonitor.local"    // Firebase Auth user of THIS device
-// The device password and the setup-hotspot password are in secrets.h
-// (not uploaded to GitHub). Copy secrets.example.h to secrets.h.
+// The device's Firebase login and the setup-hotspot password are in
+// secrets.h (not uploaded to GitHub). Copy secrets.example.h to secrets.h.
 #include "secrets.h"
+#ifndef DEVICE_EMAIL
+#define DEVICE_EMAIL     DEVICE_ID "@tdsmonitor.local"   // Firebase Auth user of THIS device
+#endif
 
 // ---------------- Firebase project (same for all five) ----------------
 // Project settings > General > Web API key. It identifies the project; it is
@@ -47,9 +49,10 @@
 // ---------------- Dry-probe detection ----------------
 // A dry probe still reads a few mV (ADC offset/noise), which the formula
 // turned into ~6 ppm. Below ZERO + this margin the device reports 0 ppm and
-// "probe not in water". 20 mV is about 9 ppm. Use the ZERO command (probe dry)
+// "probe not in water". 30 mV is about 13 ppm (purified RO water is
+// usually 20-80 ppm, so real readings still show). Use the ZERO command (probe dry)
 // to measure your own board's offset.
-#define DRY_MARGIN_MV 20.0f
+#define DRY_MARGIN_MV 30.0f
 
 // ---------------- Button ----------------
 #define HOLD_WIFI_RESET_MS 5000UL  // hold 5 s -> Wi-Fi setup hotspot

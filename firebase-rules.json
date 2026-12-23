@@ -2,7 +2,7 @@
   "rules": {
     "goats": {
       ".read": "auth != null",
-      ".write": "auth != null && auth.uid === 'PASTE_RECEIVER_UID_HERE'",
+      ".write": "auth != null && auth.uid === '4IjVcEpHnHREemvNLPScDlV449h1'",
       "$goatId": {
         ".validate": "$goatId.matches(/^[0-9]+$/)"
       }
@@ -11,13 +11,13 @@
       ".read": "auth != null",
       "latest": {
         "$deviceId": {
-          ".write": "auth != null && auth.token.email === $deviceId + '@tdsmonitor.local'",
+          ".write": "auth != null && (auth.uid === '4IjVcEpHnHREemvNLPScDlV449h1' || auth.token.email === $deviceId + '@tdsmonitor.local')",
           ".validate": "newData.hasChildren(['tds', 'status', 'last_updated'])"
         }
       },
       "history": {
         "$deviceId": {
-          ".write": "auth != null && auth.token.email === $deviceId + '@tdsmonitor.local'"
+          ".write": "auth != null && (auth.uid === '4IjVcEpHnHREemvNLPScDlV449h1' || auth.token.email === $deviceId + '@tdsmonitor.local')"
         }
       }
     }

@@ -2,9 +2,10 @@
 // GitHub (see .gitignore).
 #pragma once
 
-// Password of THIS device's Firebase user (DEVICE_EMAIL in config.h).
-// Create the user in Firebase console -> Authentication -> Users -> Add user,
-// with exactly the same email and password.
+// Firebase user THIS device signs in with. Create it in Firebase console ->
+// Authentication -> Users -> Add user, with exactly the same email and password.
+// Leave DEVICE_EMAIL out to use "<DEVICE_ID>@tdsmonitor.local".
+#define DEVICE_EMAIL     "house_001@tdsmonitor.local"
 #define DEVICE_PASSWORD  "CHANGE-ME-long-random-password"
 
 // Password of the temporary setup hotspot "TDS-house_00x" (min 8 chars).

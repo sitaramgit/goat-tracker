@@ -66,12 +66,15 @@ export interface WaterReading {
   wifi_status: boolean
   rssi: number
   fw: string
+  mac?: string
   uptime_s: number
+  pending?: number // readings stored on the device, not yet sent
   last_updated: number // server timestamp, ms
 }
 
 // /water_monitoring/history/<deviceId>/<YYYY-MM-DD>/<HHMM>
 export interface WaterHistoryPoint {
   tds: number
-  t: number // server timestamp, ms
+  t: number // ms; time the reading was taken (device clock, NTP)
+  s?: 'ok' | 'dry'
 }

@@ -5,14 +5,16 @@
 // =====================================================================
 #pragma once
 
-// ---------------- Per device (change for each house) ----------------
-#define DEVICE_ID        "house_001"                     // house_001 ... house_005
-// The device's Firebase login and the setup-hotspot password are in
-// secrets.h (not uploaded to GitHub). Copy secrets.example.h to secrets.h.
+// ---------------- Device identity ----------------
+// The device ID is made from the chip's factory MAC address, e.g.
+// "tds_a1b2c3d4e5f6": unique for every ESP32, nothing to change per device.
+// The same file can be flashed to every module. Each one appears in the
+// app by itself; give it a name there (Rename).
+//
+// The Firebase login (DEVICE_EMAIL / DEVICE_PASSWORD) and the setup-hotspot
+// password are in secrets.h (not uploaded to GitHub). Copy secrets.example.h
+// to secrets.h. Without DEVICE_EMAIL the device uses "<device id>@tdsmonitor.local".
 #include "secrets.h"
-#ifndef DEVICE_EMAIL
-#define DEVICE_EMAIL     DEVICE_ID "@tdsmonitor.local"   // Firebase Auth user of THIS device
-#endif
 
 // ---------------- Firebase project (same for all five) ----------------
 // Project settings > General > Web API key. It identifies the project; it is
@@ -42,9 +44,15 @@
 #define DEFAULT_WATER_TEMP_C 25.0f // used when no DS18B20; change with "TEMP 28" over USB
 
 // ---------------- Timing ----------------
-#define UPLOAD_INTERVAL_MS  300000UL   // one upload every 5 minutes
+#define UPLOAD_INTERVAL_MS  300000UL   // one reading recorded every 5 minutes
 #define SAMPLE_INTERVAL_MS    2000UL   // one filtered sample every 2 s
-#define HISTORY_KEEP_DAYS        30    // device deletes its own older history
+#define CLOUD_RETRY_MS        30000UL  // while anything is unsent, retry every 30 s
+
+// ---------------- Offline storage ----------------
+// Every reading is written to flash first and deleted only after Firebase
+// confirms it. With no Wi-Fi / no internet the device keeps up to this many
+// readings (8640 = 30 days at 5 min) and sends them all when it is back.
+#define QUEUE_MAX_RECORDS 8640
 
 // ---------------- Dry-probe detection ----------------
 // A dry probe still reads a few mV (ADC offset/noise), which the formula

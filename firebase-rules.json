@@ -9,6 +9,12 @@
     },
     "water_monitoring": {
       ".read": "auth != null",
+      "names": {
+        "$deviceId": {
+          ".write": "auth != null",
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        }
+      },
       "latest": {
         "$deviceId": {
           ".write": "auth != null && (auth.uid === '4IjVcEpHnHREemvNLPScDlV449h1' || auth.token.email === $deviceId + '@tdsmonitor.local')",

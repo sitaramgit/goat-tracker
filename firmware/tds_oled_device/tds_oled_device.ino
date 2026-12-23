@@ -16,10 +16,18 @@
 //                    to release). The network you enter replaces the saved
 //                    one; if you enter nothing, the old one is kept.
 //
+//  Device ID : made from the chip's MAC address (tds_xxxxxxxxxxxx), unique
+//              per board, so one sketch fits every module.
+//  Upload    : every reading is stored in flash first (LittleFS) and only
+//              deleted after Firebase confirms it. No Wi-Fi, no internet,
+//              login error or power cut: nothing is lost; the backlog is
+//              sent when the connection is back. Needs a partition scheme
+//              with a SPIFFS area, e.g. "Huge APP (3MB No OTA/1MB SPIFFS)".
+//
 //  Serial Monitor: 115200 baud. Arduino IDE: Tools > USB CDC On Boot >
 //  Enabled, otherwise the USB port shows nothing. A status line is printed
 //  every 10 s, so you see logs even if you open the monitor late.
-//  Commands: SHOW | ZERO | CAL <ppm> | RESETCAL | TEMP <C>
+//  Commands: SHOW | ZERO | CAL <ppm> | RESETCAL | TEMP <C> | QUEUE
 // =====================================================================
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -31,6 +39,8 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include <LittleFS.h>
+#include <esp_mac.h>
 #include <time.h>
 #include <algorithm>
 #include "config.h"
@@ -42,7 +52,7 @@
 #error "Serial logs will not show: set Tools > USB CDC On Boot > Enabled, then upload again."
 #endif
 
-static const char *FW_VERSION = "1.2.0";
+static const char *FW_VERSION = "1.3.0";
 
 // ---------------- Pins ----------------
 static const int PIN_TDS   = 3;    // ADC1_CH3
@@ -84,6 +94,9 @@ static uint32_t tokenAt = 0, lastSample = 0, lastUpload = 0, lastWifiTry = 0, la
 static bool lastUploadOk = false;
 static uint32_t lastUploadAt = 0, lastStatusLog = 0;
 static String cloudMsg = "not yet";      // shown on OLED and in the status log
+static String deviceId, shortId, deviceEmail, macStr;   // from the MAC address, see makeDeviceId()
+static bool latestDue = false;           // /latest not yet sent for the newest reading
+static uint32_t lastCloudTry = 0;
 static const bool PASSWORD_IS_PLACEHOLDER = strncmp(DEVICE_PASSWORD, "CHANGE-ME", 9) == 0;
 
 // =====================================================================
@@ -128,7 +141,7 @@ static void drawPage() {
   oled.setTextSize(1);
   oled.setCursor(0, 0);
   bool wifiUp = WiFi.status() == WL_CONNECTED;
-  oled.printf("%s  %s", DEVICE_ID, wifiUp ? "WiFi OK" : "No WiFi");
+  oled.printf("TDS-%s  %s", shortId.c_str(), wifiUp ? "WiFi OK" : "No WiFi");
   oled.drawLine(0, 10, 127, 10, SSD1306_WHITE);
 
   if (page == 0) {
@@ -249,7 +262,7 @@ static void maintainWifi() {
 }
 
 static void runSetupPortal() {
-  String ap = String("TDS-") + DEVICE_ID;
+  String ap = String("TDS-") + shortId;
   Serial.printf("Setup hotspot %s (password %s), open 192.168.4.1\n", ap.c_str(), SETUP_AP_PASSWORD);
   ledMode = LED_SETUP;
   oledMessage("WI-FI SETUP", ("Join: " + ap).c_str(), "Pass: " SETUP_AP_PASSWORD, "Open 192.168.4.1");
@@ -267,7 +280,7 @@ static void runSetupPortal() {
   delay(2000);
   WiFi.mode(WIFI_STA);
   lastWifiTry = 0;
-  lastUpload = millis() - UPLOAD_INTERVAL_MS + 10000UL;   // upload soon after new Wi-Fi
+  lastCloudTry = millis() - CLOUD_RETRY_MS;               // send the backlog right away
 }
 
 // =====================================================================
@@ -323,13 +336,13 @@ static bool firebaseSignIn() {
   if (!http.begin(client, url)) return false;
   http.addHeader("Content-Type", "application/json");
   JsonDocument req;
-  req["email"] = DEVICE_EMAIL; req["password"] = DEVICE_PASSWORD; req["returnSecureToken"] = true;
+  req["email"] = deviceEmail; req["password"] = DEVICE_PASSWORD; req["returnSecureToken"] = true;
   String body; serializeJson(req, body);
   int code = http.POST(body);
   String resp = http.getString();
   http.end();
   if (code != 200) {
-    Serial.printf("Firebase login FAILED (%d) for %s: %s\n", code, DEVICE_EMAIL, resp.substring(0, 200).c_str());
+    Serial.printf("Firebase login FAILED (%d) for %s: %s\n", code, deviceEmail.c_str(), resp.substring(0, 200).c_str());
     if (resp.indexOf("INVALID_LOGIN_CREDENTIALS") >= 0 || resp.indexOf("INVALID_PASSWORD") >= 0 || resp.indexOf("EMAIL_NOT_FOUND") >= 0)
       Serial.println("  -> Email/password do not match a user in Firebase Authentication. Check secrets.h.");
     else if (resp.indexOf("API_KEY") >= 0 || resp.indexOf("API key") >= 0)
@@ -341,19 +354,19 @@ static bool firebaseSignIn() {
   if (deserializeJson(res, resp)) return false;
   idToken = res["idToken"].as<String>();
   tokenAt = millis();
-  Serial.printf("Firebase login OK (%s)\n", DEVICE_EMAIL);
+  Serial.printf("Firebase login OK (%s)\n", deviceEmail.c_str());
   return idToken.length() > 0;
 }
 
-static int firebasePut(const String &path, const String &json) {
+static int firebaseSend(const char *method, const String &path, const String &json) {
   if (idToken.isEmpty() || millis() - tokenAt > TOKEN_REFRESH_MS) { if (!firebaseSignIn()) return 401; }
   for (int attempt = 0; attempt < 2; attempt++) {
     WiFiClientSecure client; prepareClient(client);
     HTTPClient http; http.setTimeout(15000);
     if (!http.begin(client, String(FIREBASE_DB_URL) + path + ".json?auth=" + idToken)) return -1;
     http.addHeader("Content-Type", "application/json");
-    int code = http.PUT(json);
-    if (code != 200) Serial.printf("PUT %s -> %d %s\n", path.c_str(), code, http.getString().substring(0, 160).c_str());
+    int code = http.sendRequest(method, json);
+    if (code != 200) Serial.printf("%s %s -> %d %s\n", method, path.c_str(), code, code > 0 ? http.getString().substring(0, 160).c_str() : http.errorToString(code).c_str());
     http.end();
     if (code != 401) return code;
     if (!firebaseSignIn()) return 401;              // token expired: sign in once more
@@ -361,16 +374,105 @@ static int firebasePut(const String &path, const String &json) {
   return 401;
 }
 
-static void uploadReading() {
-  if (WiFi.status() != WL_CONNECTED) { Serial.println("Upload skipped: no Wi-Fi"); return; }
-  if (PASSWORD_IS_PLACEHOLDER) {
-    Serial.println("Upload skipped: DEVICE_PASSWORD in secrets.h is still the CHANGE-ME placeholder.");
-    cloudMsg = "set password";
-    return;
-  }
-  float tds = NAN;
-  if (bufCount > 0) { float t[BUF_LEN]; memcpy(t, tdsBuf, sizeof(float) * bufCount); tds = median(t, bufCount); }
+static void setCloudResult(int code) {
+  if (code == 200) cloudMsg = "OK";
+  else if (code == 401 || code == 403) { if (cloudMsg != "login failed") cloudMsg = "denied (rules)"; }
+  else cloudMsg = "error " + String(code);
+}
 
+// =====================================================================
+//  Offline queue: readings wait in flash until Firebase confirms them
+// =====================================================================
+struct __attribute__((packed)) Rec { uint32_t epoch; float tds; uint8_t st; };   // st: 0 ok, 1 dry
+static const char *QUEUE_FILE = "/queue.bin";
+static const char *QUEUE_TMP = "/queue.tmp";
+static bool fsOk = false;
+
+// Readings taken before the clock is set (no internet since boot) get their
+// time stamp as soon as NTP answers. Kept in RAM: up to 24 h of readings.
+struct Early { uint32_t ms; float tds; uint8_t st; };
+static const int EARLY_MAX = 288;
+static Early early[EARLY_MAX];
+static int earlyN = 0;
+
+static uint32_t qCount = 0;                         // records in the file (cached)
+static uint32_t queueCount() { return qCount; }
+static void queueRecount() {
+  qCount = 0;
+  if (!fsOk || !LittleFS.exists(QUEUE_FILE)) return;
+  File f = LittleFS.open(QUEUE_FILE, "r");
+  if (f) qCount = f.size() / sizeof(Rec);
+  f.close();
+}
+
+// Keep only the records from index `skip` on (drop sent or too-old ones).
+static bool queueDropFirst(uint32_t skip) {
+  File in = LittleFS.open(QUEUE_FILE, "r");
+  if (!in) return false;
+  File out = LittleFS.open(QUEUE_TMP, "w");
+  if (!out) { in.close(); return false; }
+  in.seek(skip * sizeof(Rec));
+  uint8_t buf[512];
+  size_t n;
+  while ((n = in.read(buf, sizeof buf)) > 0) out.write(buf, n);
+  in.close(); out.close();
+  // LittleFS rename replaces the old file atomically: a power cut leaves
+  // either the old queue or the new one, never neither.
+  bool ok = LittleFS.rename(QUEUE_TMP, QUEUE_FILE);
+  if (!ok) { LittleFS.remove(QUEUE_FILE); ok = LittleFS.rename(QUEUE_TMP, QUEUE_FILE); }
+  queueRecount();
+  return ok;
+}
+
+static void queueAppend(const Rec &r) {
+  if (!fsOk) return;
+  uint32_t n = queueCount();
+  if (n >= QUEUE_MAX_RECORDS) {                       // full: drop the oldest
+    queueDropFirst(n - QUEUE_MAX_RECORDS + 1);
+    Serial.println("Queue full: oldest reading dropped");
+  }
+  File f = LittleFS.open(QUEUE_FILE, "a");
+  if (!f) { Serial.println("Queue write FAILED"); return; }
+  f.write((const uint8_t *)&r, sizeof r);
+  f.close();
+  queueRecount();
+}
+
+static void moveEarlyToQueue() {
+  if (earlyN == 0 || !timeValid()) return;
+  uint32_t nowEpoch = time(nullptr), nowMs = millis();
+  for (int i = 0; i < earlyN; i++)
+    queueAppend({nowEpoch - (nowMs - early[i].ms) / 1000UL, early[i].tds, early[i].st});
+  Serial.printf("Clock set: %d earlier readings time-stamped and queued\n", earlyN);
+  earlyN = 0;
+}
+
+static float intervalTds() {   // median of the last ~60 s of samples
+  if (bufCount == 0) return NAN;
+  float t[BUF_LEN]; memcpy(t, tdsBuf, sizeof(float) * bufCount);
+  return median(t, bufCount);
+}
+
+// Every UPLOAD_INTERVAL_MS: store one reading. Sending happens in syncCloud().
+static void recordReading() {
+  latestDue = true;
+  float tds = intervalTds();
+  if (isnan(tds)) { Serial.println("No valid reading (sensor fault): not recorded"); return; }
+  uint8_t st = strcmp(sensorStatus, "dry") ? 0 : 1;
+  tds = roundf(tds * 10) / 10.0f;
+  if (timeValid()) {
+    moveEarlyToQueue();
+    queueAppend({(uint32_t)time(nullptr), tds, st});
+  } else {
+    if (earlyN == EARLY_MAX) { memmove(early, early + 1, sizeof(Early) * (EARLY_MAX - 1)); earlyN--; }
+    early[earlyN++] = {millis(), tds, st};
+  }
+  Serial.printf("Reading recorded: %.1f ppm%s | unsent: %lu\n", tds, st ? " (probe dry)" : "",
+                (unsigned long)(queueCount() + earlyN));
+}
+
+static bool sendLatest() {
+  float tds = intervalTds();
   JsonDocument doc;
   doc["tds"] = isnan(tds) ? -1 : roundf(tds * 10) / 10.0f;
   doc["raw_mv"] = (int)roundf(lastMv);
@@ -380,26 +482,86 @@ static void uploadReading() {
   doc["wifi_status"] = true;
   doc["rssi"] = WiFi.RSSI();
   doc["fw"] = FW_VERSION;
+  doc["mac"] = macStr;
   doc["uptime_s"] = (uint32_t)(millis() / 1000UL);
+  doc["pending"] = queueCount() + earlyN;          // readings still waiting to be sent
   doc["last_updated"][".sv"] = "timestamp";
   String body; serializeJson(doc, body);
+  int code = firebaseSend("PUT", String("/water_monitoring/latest/") + deviceId, body);
+  setCloudResult(code);
+  Serial.printf("Latest %s: %s\n", code == 200 ? "OK" : "FAILED", body.c_str());
+  return code == 200;
+}
 
-  int code = firebasePut(String("/water_monitoring/latest/") + DEVICE_ID, body);
-  lastUploadOk = (code == 200);
-  lastUploadAt = millis();
-  if (lastUploadOk) cloudMsg = "OK";
-  else if (code == 401 || code == 403) { if (cloudMsg != "login failed") cloudMsg = "denied (rules)"; }
-  else cloudMsg = "error " + String(code);
-  ledMode = lastUploadOk ? LED_ON : LED_FAST;
-  if (lastUploadOk && !isnan(tds) && timeValid()) {
-    time_t now = time(nullptr); struct tm tmv; localtime_r(&now, &tmv);
-    char dk[11], mk[5];
-    strftime(dk, sizeof dk, "%Y-%m-%d", &tmv); strftime(mk, sizeof mk, "%H%M", &tmv);
-    JsonDocument h; h["tds"] = roundf(tds * 10) / 10.0f; h["t"][".sv"] = "timestamp";
-    String hb; serializeJson(h, hb);
-    firebasePut(String("/water_monitoring/history/") + DEVICE_ID + "/" + dk + "/" + mk, hb);
+// Sends queued readings in batches (one PATCH each); a batch is deleted from
+// flash only after Firebase answers 200. Re-sending a batch is harmless: each
+// reading has a fixed key (day/HHMM), so it just overwrites itself.
+static bool sendQueue() {
+  const int BATCH = 48;
+  for (int round = 0; round < 20; round++) {           // at most 960 per call, keep the loop alive
+    uint32_t total = queueCount();
+    if (total == 0) return true;
+    File f = LittleFS.open(QUEUE_FILE, "r");
+    if (!f) return false;
+    Rec recs[BATCH];
+    int n = f.read((uint8_t *)recs, sizeof recs) / sizeof(Rec);
+    f.close();
+    if (n <= 0) return false;
+
+    JsonDocument doc;
+    for (int i = 0; i < n; i++) {
+      time_t t = recs[i].epoch; struct tm tmv; localtime_r(&t, &tmv);
+      char key[20]; strftime(key, sizeof key, "%Y-%m-%d/%H%M", &tmv);
+      JsonObject o = doc[key].to<JsonObject>();
+      o["tds"] = recs[i].tds;
+      o["t"] = (uint64_t)recs[i].epoch * 1000ULL;
+      o["s"] = recs[i].st ? "dry" : "ok";
+    }
+    String body; serializeJson(doc, body);
+    int code = firebaseSend("PATCH", String("/water_monitoring/history/") + deviceId, body);
+    setCloudResult(code);
+    if (code != 200) { Serial.printf("History upload FAILED (%d): %lu readings kept for retry\n", code, (unsigned long)total); return false; }
+    queueDropFirst(n);
+    Serial.printf("History upload OK: %d sent, %lu left\n", n, (unsigned long)(total - n));
   }
-  Serial.printf("Upload %s: %s\n", lastUploadOk ? "OK" : "FAILED", body.c_str());
+  return queueCount() == 0;
+}
+
+// Called often; does network work only when something is unsent.
+static void syncCloud() {
+  moveEarlyToQueue();
+  if (!latestDue && queueCount() == 0) return;
+  if (millis() - lastCloudTry < CLOUD_RETRY_MS) return;
+  lastCloudTry = millis();
+  if (WiFi.status() != WL_CONNECTED) { Serial.printf("Cloud: no Wi-Fi, %lu readings kept in flash\n", (unsigned long)(queueCount() + earlyN)); return; }
+  if (PASSWORD_IS_PLACEHOLDER) {
+    Serial.println("Cloud: DEVICE_PASSWORD in secrets.h is still the CHANGE-ME placeholder.");
+    cloudMsg = "set password";
+    return;
+  }
+  bool ok = true;
+  if (latestDue) { if (sendLatest()) latestDue = false; else ok = false; }
+  if (ok) ok = sendQueue();
+  lastUploadOk = ok;
+  lastUploadAt = millis();
+  ledMode = ok ? LED_ON : LED_FAST;
+}
+
+static void makeDeviceId() {
+  uint8_t mac[6];
+  esp_efuse_mac_get_default(mac);                   // factory MAC, unique per chip
+  char id[20];
+  snprintf(id, sizeof id, "tds_%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  deviceId = id;
+  char m[18];
+  snprintf(m, sizeof m, "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  macStr = m;
+  shortId = deviceId.substring(10); shortId.toUpperCase();   // last 6 hex digits, for the OLED / hotspot
+#ifdef DEVICE_EMAIL
+  deviceEmail = DEVICE_EMAIL;
+#else
+  deviceEmail = deviceId + "@tdsmonitor.local";
+#endif
 }
 
 // =====================================================================
@@ -431,17 +593,19 @@ static void serviceSerial() {
   else if (u.startsWith("TEMP ")) {
     float t = line.substring(5).toFloat();
     if (t > 0 && t < 60) { waterTemp = t; saveFloat("temp", t); bufCount = 0; Serial.printf("temp %.1f C saved\n", t); }
-  } else if (u.length()) Serial.println("Commands: SHOW | ZERO (probe dry) | CAL <ppm> | RESETCAL | TEMP <C>");
+  } else if (u == "QUEUE") {
+    Serial.printf("Unsent readings: %lu in flash, %d waiting for the clock\n", (unsigned long)queueCount(), earlyN);
+  } else if (u.length()) Serial.println("Commands: SHOW | ZERO (probe dry) | CAL <ppm> | RESETCAL | TEMP <C> | QUEUE");
 }
 
 static void logStatus() {
   bool up = WiFi.status() == WL_CONNECTED;
-  Serial.printf("[%lus] TDS %s ppm (%.0f mV, %s) | Wi-Fi %s%s | cloud %s\n",
+  Serial.printf("[%lus] TDS %s ppm (%.0f mV, %s) | Wi-Fi %s%s | cloud %s | unsent %lu\n",
                 (unsigned long)(millis() / 1000UL),
                 isnan(lastTds) ? "---" : String(lastTds, 0).c_str(), lastMv, sensorStatus,
                 up ? WiFi.SSID().c_str() : (wm.getWiFiIsSaved() ? "connecting" : "not set up (hold button 5 s)"),
                 up ? (String(" ") + WiFi.RSSI() + " dBm").c_str() : "",
-                cloudMsg.c_str());
+                cloudMsg.c_str(), (unsigned long)(queueCount() + earlyN));
 }
 
 // =====================================================================
@@ -451,7 +615,9 @@ void setup() {
   Serial.begin(115200);
   // Give the PC up to 3 s to open the USB port so the boot messages are not lost.
   for (uint32_t t0 = millis(); !Serial && millis() - t0 < 3000UL;) delay(10);
-  Serial.printf("\n=== TDS monitor %s, FW %s ===\n", DEVICE_ID, FW_VERSION);
+  makeDeviceId();
+  Serial.printf("\n=== TDS monitor, FW %s ===\nDevice ID: %s (MAC %s)\nFirebase user: %s\n",
+                FW_VERSION, deviceId.c_str(), macStr.c_str(), deviceEmail.c_str());
   if (PASSWORD_IS_PLACEHOLDER)
     Serial.println("WARNING: DEVICE_PASSWORD in secrets.h is still CHANGE-ME. Uploads are disabled until you set it.");
   pinMode(PIN_LED, OUTPUT);
@@ -462,7 +628,14 @@ void setup() {
   Wire.begin(PIN_SDA, PIN_SCL);
   oledOk = oled.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR, true, false);   // false: keep our I2C pins
   if (!oledOk) Serial.println("OLED not found at 0x3C (try 0x3D, check SDA/SCL)");
-  oledMessage("TDS monitor", DEVICE_ID, "starting...");
+  oledMessage("TDS monitor", ("ID " + shortId).c_str(), "starting...");
+
+  fsOk = LittleFS.begin(true);                      // formats the SPIFFS area on first use
+  if (fsOk && !LittleFS.exists(QUEUE_FILE) && LittleFS.exists(QUEUE_TMP))
+    LittleFS.rename(QUEUE_TMP, QUEUE_FILE);         // power cut during a rewrite
+  queueRecount();
+  if (fsOk) Serial.printf("Flash queue ready: %lu unsent readings from before\n", (unsigned long)queueCount());
+  else Serial.println("Flash storage FAILED: choose a Partition Scheme with SPIFFS (e.g. Huge APP). Readings are NOT kept offline.");
 
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_TDS, ADC_11db);
@@ -470,6 +643,7 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setTxPower(WIFI_TX_POWER);
+  WiFi.setAutoReconnect(true);
   if (wm.getWiFiIsSaved()) wifiConnect();
   else {
     Serial.println("No Wi-Fi saved. Hold the button 5 s to open the setup hotspot.");
@@ -486,7 +660,8 @@ void loop() {
   maintainWifi();
   uint32_t now = millis();
   if (now - lastSample >= SAMPLE_INTERVAL_MS) { lastSample = now; takeSample(); }
-  if (now - lastUpload >= UPLOAD_INTERVAL_MS) { lastUpload = now; uploadReading(); }
+  if (now - lastUpload >= UPLOAD_INTERVAL_MS) { lastUpload = now; recordReading(); lastCloudTry = now - CLOUD_RETRY_MS; }
+  syncCloud();
   if (now - lastDraw >= 1000UL && digitalRead(PIN_BTN) == HIGH) { lastDraw = now; drawPage(); }
   if (now - lastStatusLog >= STATUS_LOG_MS) { lastStatusLog = now; logStatus(); }
   delay(10);

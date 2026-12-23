@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
-import { onValue, ref } from 'firebase/database'
+import { onValue, ref, set } from 'firebase/database'
 import { db, type WaterHistoryPoint, type WaterReading } from './firebase.ts'
 
 const OFFLINE_AFTER_MS = 12 * 60 * 1000 // device uploads every 5 min; 2 missed = offline
@@ -21,8 +21,10 @@ function timeAgo(ms: number, now: number): string {
   return new Date(ms).toLocaleString()
 }
 
-// house_001 -> House 001
-function deviceName(id: string): string {
+// tds_a1b2c3d4e5f6 -> "TDS D4E5F6" (matches the device's OLED / hotspot name)
+function defaultName(id: string): string {
+  const m = id.match(/^tds_([0-9a-f]{12})$/)
+  if (m) return `TDS ${m[1].slice(6).toUpperCase()}`
   const s = id.replace(/_/g, ' ')
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
@@ -149,7 +151,7 @@ function HistoryPanel({ id }: { id: string }) {
       onValue(ref(db, `water_monitoring/history/${id}/${day}`), (s) => {
         const v = (s.val() ?? {}) as Record<string, WaterHistoryPoint>
         const list = Object.values(v)
-          .filter((p) => typeof p.t === 'number' && p.tds >= 0)
+          .filter((p) => typeof p.t === 'number' && p.tds >= 0 && p.s !== 'dry') // dry probe: not a water reading
           .sort((a, b) => a.t - b.t)
         setLoaded({ day, points: list })
       }),
@@ -204,15 +206,25 @@ function HistoryPanel({ id }: { id: string }) {
   )
 }
 
-function DeviceCard({ id, r, now }: { id: string; r: WaterReading; now: number }) {
+function DeviceCard({ id, name, r, now }: { id: string; name?: string; r: WaterReading; now: number }) {
   const [open, setOpen] = useState(false)
   const online = now - r.last_updated < OFFLINE_AFTER_MS
+  const rename = () => {
+    const next = window.prompt(`Name for ${defaultName(id)} (e.g. house or owner)`, name ?? '')
+    if (next === null) return
+    set(ref(db, `water_monitoring/names/${id}`), next.trim() || null).catch((e: unknown) =>
+      window.alert(`Could not save the name: ${e instanceof Error ? e.message : String(e)}`),
+    )
+  }
   return (
     <li className="goat-card">
       <div className="goat-card-head">
         <div>
-          <strong>{deviceName(id)}</strong>
-          <small>ID {id}</small>
+          <strong>{name || defaultName(id)}</strong>
+          <small>
+            ID {id}
+            {r.mac ? ` · MAC ${r.mac}` : ''}
+          </small>
         </div>
         <span className={`badge ${online ? 'online' : 'offline'}`}>{online ? 'Online' : 'Offline'}</span>
       </div>
@@ -220,9 +232,15 @@ function DeviceCard({ id, r, now }: { id: string; r: WaterReading; now: number }
       <p className="meta">
         Updated {timeAgo(r.last_updated, now)} · Wi-Fi {r.rssi} dBm · {r.temp_c} °C ({r.temp_source}) · FW {r.fw}
       </p>
+      {(r.pending ?? 0) > 1 && (
+        <p className="meta">{r.pending} stored readings still being sent from the device…</p>
+      )}
       <div className="card-actions">
         <button className="secondary" onClick={() => setOpen((o) => !o)}>
           {open ? 'Hide history' : 'History'}
+        </button>
+        <button className="secondary" onClick={rename}>
+          Rename
         </button>
       </div>
       {open && <HistoryPanel id={id} />}
@@ -232,8 +250,11 @@ function DeviceCard({ id, r, now }: { id: string; r: WaterReading; now: number }
 
 export default function WaterPage() {
   const [latest, setLatest] = useState<Record<string, WaterReading> | null>(null)
+  const [names, setNames] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const now = useNow(10_000)
+
+  useEffect(() => onValue(ref(db, 'water_monitoring/names'), (s) => setNames((s.val() ?? {}) as Record<string, string>)), [])
 
   useEffect(
     () =>
@@ -263,7 +284,7 @@ export default function WaterPage() {
       )}
       <ul className="goat-list">
         {ids.map((id) => (
-          <DeviceCard key={id} id={id} r={latest![id]} now={now} />
+          <DeviceCard key={id} id={id} name={names[id]} r={latest![id]} now={now} />
         ))}
       </ul>
     </>
